@@ -25,7 +25,8 @@
 | Secrets | `<SECRETS_PATH>` | 例如含 `HF_TOKEN=` 的 env 檔（**勿提交 Git**） |
 | Hugging Face cache | `<HF_CACHE>` | 例如 `~/.cache/huggingface` |
 | NLTK data | `<PROJECT_ROOT>/.nltk_data` | 建議只認專案內目錄，避免混到 `$HOME/nltk_data` |
-| TTS API | `127.0.0.1:9880` | 預設僅本機迴環 |
+| TTS API | `127.0.0.1:9880` | 預設僅本機迴環；雙卡時再加 `9881` |
+| 第二張 GPU 的 API | `127.0.0.1:9881` | 僅雙 API 方案使用 |
 
 啟動腳本可 `source` 一份本機專用的 `local_tts/host_<hostname>.env`（該檔含真實路徑，**不要 push**）。
 
@@ -142,6 +143,54 @@ cd <PROJECT_ROOT>
 pkill -f api_v2.py; pkill -f local_tts.start_api
 ```
 
+### 5.3 雙卡加速（給長篇／約 10MB 級小說）
+
+#### 單埠 + `CUDA_VISIBLE_DEVICES=0,1`？**不可行**
+
+GPT-SoVITS 的 `api_v2`／`TTS.py` 是**單一 `device`**（通常 `cuda`＝可見列表裡的 **cuda:0**）。把環境設成 `CUDA_VISIBLE_DEVICES=0,1` 只會讓行程「看得到」兩張卡，模型與推理仍全部在第一張；第二張會閒置，**不會**自動分載、也沒有 DataParallel 推理路徑。  
+結論：**不能**靠「一個埠接兩張 GPU」加速；那不是設定問題，是架構如此。
+
+若要單進程真雙卡，需大改（同一進程載兩份引擎分別 `.to("cuda:0")`／`.to("cuda:1")` 再自己排程）——目前專案**沒有**這條現成開關。
+
+#### 可行做法：雙 API（兩埠）＝一卡一埠
+
+實務上要雙卡並行，仍須開 **兩個 API 實例**（各綁一卡、各佔一埠），再用 `batch_dual_tts` 把同一本小說的 chunk **對半／交錯**丟給兩邊，寫進**同一個**輸出目錄（`0.wav`、`1.wav`…），最後 `finish_audio.sh all`。
+
+**預期加速：** 約 **1.7×–1.9×** 牆鐘（不是整整 2×）。兩張卡各載一份模型。
+
+**啟動（預設 GPU0→9880、GPU1→9881）：**
+
+```bash
+cd <PROJECT_ROOT>
+./local_tts/start_dual_api.sh --role <ROLE>
+# 自訂：--port0 9880 --port1 9881 --gpu0 0 --gpu1 1
+# 埠被占時先停舊 API，或明確加 --force
+```
+
+**並行轉換 + 合併：**
+
+```bash
+./local_tts/batch_dual_tts.sh \
+  --file-path <DATA_DIR>/03_novels/你的書.txt \
+  --role <ROLE> \
+  --output-dir local_tts/output/你的書_<ROLE>_dual \
+  --server-url-a http://127.0.0.1:9880 \
+  --server-url-b http://127.0.0.1:9881 \
+  --partition half \
+  --finish
+```
+
+- `--partition half`：前半／後半 chunk（預設）  
+- `--partition interleave`：偶數／奇數 chunk  
+- `--finish`：轉完自動 `finish_audio.sh all`  
+- 過小 wav（預設 &lt;100KB）會拒絕，避免「HTTP 200 但 1 秒靜音」
+
+**切段：** 不要手剪 TXT 再各跑一次 `batch_tts`（邊界會錯）。用 `batch_dual_tts`。
+
+**停止：** `pkill -f api_v2.py; pkill -f local_tts.start_api`
+
+單卡長篇仍用 §5.1。
+
 ### 5.2 Workflow C → A — 影片 URL → 抽音 → 清洗 → ASR → 訓練
 
 1. **C：** `yt-dlp` 抽音 → `ffmpeg` 44.1k stereo（見 AI-Workflow）  
@@ -181,10 +230,11 @@ uv pip install --python .venv/bin/python -r requirements.txt
 
 ## 8. API 啟動／停止
 
-- **啟動：** `./local_tts/start_api.sh --role <ROLE>`（約十餘秒後 `http://127.0.0.1:9880/docs` 應可連；閒置載入會佔部分 VRAM）  
+- **單卡啟動：** `./local_tts/start_api.sh --role <ROLE>` → `http://127.0.0.1:9880/docs`  
+- **雙卡啟動：** `./local_tts/start_dual_api.sh --role <ROLE>` → `:9880`（GPU0）+ `:9881`（GPU1）  
 - **停止：** `pkill -f api_v2.py; pkill -f local_tts.start_api`  
 
-`batch_tts.sh`／`finish_audio.sh` 可直接跑；API 必須在**同一台**（綁 `127.0.0.1`）。
+`batch_tts.sh`／`batch_dual_tts.sh`／`finish_audio.sh` 可直接跑；API 必須在**同一台**（綁 `127.0.0.1`）。埠與 GPU 對應見 §5.3。
 
 ---
 
@@ -195,4 +245,69 @@ uv pip install --python .venv/bin/python -r requirements.txt
 - [ ] 角色三件套是否齊（尤其 ref 檔名編碼）  
 - [ ] 開 API 前 `nvidia-smi` 是否空閒  
 - [ ] 小說流程：start_api → batch_tts → finish_audio → **停 API**  
-- [ ] 訓練前過 Audio-Quality-Guide 閘門  
+- [ ] 長篇雙卡：start_dual_api → batch_dual_tts（--finish）→ **停 API**；抽查 wav 不是 ~32KB 靜音 stub  
+- [ ] 訓練前過 Audio-Quality-Guide 閘門
+- [ ] 成品外送：GoFile only；回傳 downloadPage／檔名／大小  
+
+---
+
+## 10. 成品音檔上傳（一律 GoFile）
+
+之後所有 TTS／合併音檔對外分享，**只使用 GoFile**（`gofile.io`）。不要改用其他臨時檔案站。
+
+### 10.1 能力與限制（官方／實測）
+
+| 項目 | 說明 |
+|------|------|
+| 註冊 | 免注册即可 guest 上傳；API 亦可無 token 建立 guest |
+| 單檔大小 | **無公布單檔上限**（曾實測上傳約 462MB 合併 mp3 成功） |
+| 流量 | 免費約 **100 GB／30 天**（可能按 IP 計） |
+| 保存 | 免費為 ephemeral：**閒置約 10 天過期**；期間有下載會續命 |
+| Premium | 永久儲存與更高流量（見官網 Premium 頁）；本流程預設用免費 guest |
+
+### 10.2 API 上傳方式
+
+1. 取上傳節點：`GET https://api.gofile.io/servers` → 取 `data.servers[0].name`  
+2. 上傳：`POST https://{server}.gofile.io/uploadFile`，`multipart/form-data`，欄位名 `file`  
+3. 成功回應含 `data.downloadPage`（例如 `https://gofile.io/d/...`）→ **把這個連結回給使用者**
+
+```bash
+SERVER=$(curl -sS https://api.gofile.io/servers | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"]["servers"][0]["name"])')
+curl -sS -F "file=@/path/to/audio.mp3" "https://${SERVER}.gofile.io/uploadFile"
+```
+
+也可用官方聚合端點：`POST https://upload.gofile.io/uploadfile`（行為相同，由上傳艦隊路由）。
+
+### 10.3 中文檔名
+
+- GoFile **支援中文檔名**（不是只能英文）。multipart 以 **UTF-8** 傳送時，回應的 `data.name` 會與送出的檔名一致。  
+- **Python**（自組 multipart 或 Linux 上對含中文 basename 的檔案呼叫 curl）可直接用中文檔名。  
+- **Windows 上的 curl** 常把中文檔名弄成亂碼（客戶端編碼問題，不是 GoFile 拒收）。不穩時：  
+  - 上傳前把對外檔名改成英文（例如 `class_nightmare_game_137_realman.mp3`），或  
+  - 用 Python 上傳並帶 `filename` + `filename*=UTF-8''…`（RFC 8187）。  
+- 不需要對「整段檔名」做無意義的 URL encode；`filename*` 的 percent-encoding 僅用於 multipart 標頭。
+
+建議腳本策略：**先試中文檔名 → 若失敗或回傳名不符再自動改英文檔名重傳**。
+
+### 10.4 大檔分片（可選）
+
+單檔通常可直接上。若環境不穩或需要分段傳：
+
+1. `tar czf name.mp3.tar.gz name.mp3`（或既有壓縮包）  
+2. 再切成約 **100MB** 一片：`split -b 100m -d -a 3 name.mp3.tar.gz name.mp3.tar.gz.part`  
+   → 得到 `…part000`、`…part001`、`…part002`…  
+3. **每一片都上傳到 GoFile**（可同一 guest folder），把各片下載頁或資料夾頁回給使用者。  
+4. 對方下載齊後：`cat …part000 …part001 … > name.mp3.tar.gz` → `tar xzf` 還原。
+
+### 10.5 上傳完成後給使用者的流程
+
+1. 確認回應 `status=ok` 且有 `downloadPage`。  
+2. 回報：**平台=GoFile**、**連結**、**實際上傳檔名**、**位元組大小**、**成功與否**。  
+3. 遠端合併檔在使用者確認已下載前先保留；確認後再清工作產物（專案／設定／參考音保留）。
+
+### 10.6 檢查清單（音檔外送）
+
+- [ ] 只用 GoFile  
+- [ ] 中文檔名優先；Windows curl 亂碼則改英文或改 Python  
+- [ ] 超大或不穩時才分片（tar.gz → ~100MB parts）  
+- [ ] 把 `downloadPage` 明確回給使用者  

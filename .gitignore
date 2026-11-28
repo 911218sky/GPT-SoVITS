@@ -196,3 +196,4 @@ cython_debug/
 
 # PyPI configuration file
 .pypirc
+local_tts/telegram_bot.secrets.env
