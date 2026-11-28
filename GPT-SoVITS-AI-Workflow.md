@@ -209,6 +209,8 @@ export PATH="$HOME/.local/bin:$PATH"
 ./local_tts/finish_audio.sh all --input /path/to/out --tempo 0.9 --max-size-mb 1024
 ```
 
+Finished audio delivery (GoFile only): [`local_tts/README.md`](./local_tts/README.md) §成品音檔上傳（GoFile）。
+
 Interview: TXT path, **role** (from `ROLE_PROFILES`), tempo, output dir, OOM (`--batch-size 48/40` if needed).
 
 After TTS demo: **stop API** to free VRAM (`pkill -f api_v2.py`).

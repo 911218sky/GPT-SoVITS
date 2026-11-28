@@ -341,6 +341,66 @@ cd /home/sky/code/GPT-SoVITS
 
 若 API 沒有先以相同角色啟動，移除批次指令中的 `--no-set-model`，讓批次工具自行載入模型。若顯示 CUDA out of memory，加入 `--batch-size 40 --max-text-length 1800`。批次中斷後可重跑相同指令續接，已存在的編號檔不會重做。
 
+## 成品音檔上傳（GoFile）
+
+合併完成的 MP3／WAV 對外分享時，**一律使用 GoFile**（[gofile.io](https://gofile.io)）。換機路徑與踩坑見 [`../document/host-experience-handoff.md`](../document/host-experience-handoff.md)。
+
+### 限制（免費 guest）
+
+| 項目 | 說明 |
+|------|------|
+| 註冊 | 不需註冊；API 亦可不帶 token（自動建立 guest） |
+| 單檔大小 | 官方未公布上限；實測可上傳約 462MB 合併 MP3 |
+| 流量 | 約 100 GB／30 天（可能按 IP 計） |
+| 保存 | 閒置約 10 天後過期；期間有下載會延長 |
+
+### API 上傳
+
+1. `GET https://api.gofile.io/servers` → 取 `data.servers[0].name`
+2. `POST https://{server}.gofile.io/uploadFile`，`multipart/form-data`，欄位名 `file`
+3. 成功時讀取 `data.downloadPage`（例如 `https://gofile.io/d/...`），回傳給使用者
+
+```bash
+SERVER=$(curl -sS https://api.gofile.io/servers \
+  | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"]["servers"][0]["name"])')
+curl -sS -F "file=@/path/to/output.mp3" \
+  "https://${SERVER}.gofile.io/uploadFile"
+```
+
+亦可使用 `POST https://upload.gofile.io/uploadfile`（由上傳節點路由）。
+
+### 中文檔名
+
+GoFile 支援 UTF-8 中文檔名。multipart 以 UTF-8 傳送時，回應的 `data.name` 應與送出檔名一致。
+
+| 方式 | 建議 |
+|------|------|
+| Linux + curl／Python | 可直接使用中文檔名 |
+| Windows curl | 易產生亂碼（客戶端編碼問題）；改用 Python 組 multipart，或先改為英文檔名再上傳 |
+
+Python 可同時帶 `filename` 與 `filename*=UTF-8''…`（RFC 8187）。建議：先以中文檔名上傳；若失敗或回傳檔名不符，再改英文檔名重傳。
+
+### 大檔分片（可選）
+
+單檔通常可直接上傳。需要分段時：
+
+```bash
+tar czf output.mp3.tar.gz output.mp3
+split -b 100m -d -a 3 output.mp3.tar.gz output.mp3.tar.gz.part
+# → output.mp3.tar.gz.part000、part001、part002 …
+```
+
+每一片皆上傳至 GoFile，並把各片（或同一資料夾）的 `downloadPage` 回傳。對方下載齊全後：
+
+```bash
+cat output.mp3.tar.gz.part000 output.mp3.tar.gz.part001 … > output.mp3.tar.gz
+tar xzf output.mp3.tar.gz
+```
+
+### 完成後回報
+
+確認 `status=ok` 且含 `downloadPage` 後，回報：平台（GoFile）、連結、實際上傳檔名、位元組大小。使用者確認已下載前，保留本機／遠端合併成品。
+
 ## 常見問題
 
 - `找不到 local_tts/.venv`：先執行 `./local_tts/setup_uv.sh`。

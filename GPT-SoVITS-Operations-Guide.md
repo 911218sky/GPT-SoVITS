@@ -20,6 +20,8 @@
 
 [`local_tts/README.md`](./local_tts/README.md)
 
+合併成品對外分享（GoFile）：見 [`local_tts/README.md`](./local_tts/README.md)「成品音檔上傳（GoFile）」。換機／踩坑備註：[`document/host-experience-handoff.md`](./document/host-experience-handoff.md)。
+
 效能參數、掃速換機、最優化想法請看：
 
 [`GPT-SoVITS-Performance-Guide.md`](./GPT-SoVITS-Performance-Guide.md)
