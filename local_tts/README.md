@@ -343,7 +343,7 @@ cd /home/sky/code/GPT-SoVITS
 
 ## 成品音檔上傳（GoFile）
 
-合併完成的 MP3／WAV 對外分享時，**一律使用 GoFile**（[gofile.io](https://gofile.io)）。換機路徑與踩坑見 [`../document/host-experience-handoff.md`](../document/host-experience-handoff.md)。
+合併完成的 MP3／WAV 對外分享時，**一律使用 GoFile**（[gofile.io](https://gofile.io)）。Agent Skill：[`../.cursor/skills/gofile-upload/SKILL.md`](../.cursor/skills/gofile-upload/SKILL.md)。換機路徑與踩坑見 [`../document/host-experience-handoff.md`](../document/host-experience-handoff.md)。
 
 ### 限制（免費 guest）
 
