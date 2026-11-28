@@ -349,25 +349,106 @@ cd /home/sky/code/GPT-SoVITS
 
 | 項目 | 說明 |
 |------|------|
-| 註冊 | 不需註冊；API 亦可不帶 token（自動建立 guest） |
+| 註冊 | 不需註冊；可先建 guest，或上傳時不帶 token 自動建立 |
 | 單檔大小 | 官方未公布上限；實測可上傳約 462MB 合併 MP3 |
-| 流量 | 約 100 GB／30 天（可能按 IP 計） |
+| 流量 | 約 100 GB／30 天；**可能按出口 IP 計**（同一 IP 上多個 guest 看到的 `ipTraffic` 會相同） |
+| 超限行為 | FAQ：超量後主要是**部分下載功能暫限**；實測上傳仍可成功 |
 | 保存 | 閒置約 10 天後過期；期間有下載會延長 |
+| 內容數 | 免費約最多 10,000 個內容物件 |
 
-### API 上傳
+### Guest token：建立
+
+建議腳本**先建一次 guest、保存 token、之後重用**（官方：不要每次上傳都新建帳號）。
+
+**方式 A（建議）：明確建立帳號**
+
+```bash
+# Endpoint: POST https://api.gofile.io/accounts
+# Body: 空 JSON {}（不要帶 email → guest；帶 email → 可跨裝置找回的免費帳）
+# Header: Content-Type: application/json（不需 Authorization）
+curl -sS -X POST https://api.gofile.io/accounts \
+  -H "Content-Type: application/json" \
+  -d '{}'
+```
+
+成功回應示例：
+
+```json
+{
+  "status": "ok",
+  "data": {
+    "id": "<account-uuid>",
+    "rootFolder": "<root-folder-uuid>",
+    "tier": "guest",
+    "token": "<guest-token>"
+  }
+}
+```
+
+把 `data.token` 存起來（等同密碼；**勿提交 Git**）。Guest 的 token 是找回該帳的唯一方式；不要對 guest 呼叫 `resettoken`。
+
+**方式 B：上傳時自動建立**
+
+對上傳接口**不帶** `token`／`Authorization` 時，回應會含 `data.guestToken`（與上面 `token` 同角色），並新建公開資料夾。後續要進同一帳號／資料夾，必須重用該 token，並帶 `folderId`（或上次的 `parentFolder`）。
+
+### Guest token：使用（上傳）
 
 1. `GET https://api.gofile.io/servers` → 取 `data.servers[0].name`
 2. `POST https://{server}.gofile.io/uploadFile`，`multipart/form-data`，欄位名 `file`
-3. 成功時讀取 `data.downloadPage`（例如 `https://gofile.io/d/...`），回傳給使用者
+3. 建議帶帳號：`Authorization: Bearer <token>`；可選 `folderId=<uuid>` 寫入指定資料夾
+4. 成功時讀取 `data.downloadPage`（例如 `https://gofile.io/d/...`），回傳給使用者
 
 ```bash
+TOKEN='<guest-token>'   # 來自 POST /accounts 或上次上傳的 guestToken
 SERVER=$(curl -sS https://api.gofile.io/servers \
   | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"]["servers"][0]["name"])')
-curl -sS -F "file=@/path/to/output.mp3" \
+curl -sS \
+  -H "Authorization: Bearer ${TOKEN}" \
+  -F "file=@/path/to/output.mp3" \
   "https://${SERVER}.gofile.io/uploadFile"
 ```
 
+無 token 的單次上傳（會新建 guest）：
+
+```bash
+curl -sS -F "file=@/path/to/output.mp3" \
+  "https://${SERVER}.gofile.io/uploadFile"
+# 若還要續傳同一帳，請保存回應裡的 guestToken
+```
+
 亦可使用 `POST https://upload.gofile.io/uploadfile`（由上傳節點路由）。
+
+### Guest token：查額度
+
+帳號詳情**沒有**單獨的 `remainingTraffic` 欄位；用「已用／日曆」對照免費上限自行解讀。
+
+```bash
+TOKEN='<guest-token>'
+
+# 1) 解析 account id
+ACCOUNT_ID=$(curl -sS https://api.gofile.io/accounts/getid \
+  -H "Authorization: Bearer ${TOKEN}" \
+  | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"]["id"])')
+
+# 2) 帳號詳情：方案／用量
+curl -sS "https://api.gofile.io/accounts/${ACCOUNT_ID}" \
+  -H "Authorization: Bearer ${TOKEN}"
+```
+
+回應重點：
+
+| 欄位 | 說明 |
+|------|------|
+| `data.statsCurrent.storage` | **此 guest 帳號**已用儲存（位元組） |
+| `data.statsCurrent.fileCount`／`folderCount` | 此帳號檔案／資料夾數 |
+| `data.ipTraffic` | 依年月日排列的流量日曆；免費流量**可能按出口 IP** 加總 |
+| `data.ipinfo` | 目前識別到的 IP／CIDR／ASN |
+
+實務解讀：
+
+- 帳號儲存：看 `statsCurrent.storage`（各 guest 不同）。
+- 免費約 100 GB／30 天：加總 `ipTraffic` 近 30 天位元組，再與 `100_000_000_000` 比較；同一出口 IP 上不同 guest 的日曆常相同。
+- 超限後仍可能上傳成功；下載端較容易受「部分功能暫限」影響。
 
 ### 中文檔名
 
