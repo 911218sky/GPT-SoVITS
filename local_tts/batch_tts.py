@@ -19,13 +19,13 @@ LOGGER = logging.getLogger(__name__)
 DEFAULT_SERVER_URL = "http://127.0.0.1:9880"
 DEFAULT_MAX_RETRIES = 3
 DEFAULT_MAX_TEXT_LENGTH = 5000
-DEFAULT_BATCH_SIZE = 64
+DEFAULT_BATCH_SIZE = 96  # sbplab-2080ti-x2 11GB (was 64 for 8GB)
 DEFAULT_BATCH_THRESHOLD = 0.75
 DEFAULT_FRAGMENT_INTERVAL = 0.0
 DEFAULT_REPETITION_PENALTY = 1.35
 DEFAULT_SPLIT_METHOD = "auto"  # v2Pro -> cut5, v5turbo -> cut20 (~20 chars)
 DEFAULT_TOP_K = 15
-DEFAULT_CHARS_PER_SEC = 300.0
+DEFAULT_CHARS_PER_SEC = 320.0  # sbplab-2080ti-x2 estimate (was 300)
 
 
 def format_duration(seconds: float) -> str:
@@ -73,6 +73,8 @@ class TTSRequestPayload(TypedDict):
 
 
 def filter_text(text: str) -> str:
+    # Strip Latin so SS/B/A do not force english g2p (API returns 1s silence on NLTK failure).
+    text = re.sub(r"[A-Za-z]+", "", text)
     circle_numbers = "①②③④⑤⑥⑦⑧⑨⑩"
     text = re.sub(
         r"[①②③④⑤⑥⑦⑧⑨⑩]",
@@ -103,7 +105,7 @@ def filter_text(text: str) -> str:
         return result.replace("一十", "十")
 
     text = re.sub(r"\d+", num_to_chinese, text)
-    filtered = re.sub(r"[^\u4e00-\u9fa5a-zA-Z，。！？、；,.]", "", text)
+    filtered = re.sub(r"[^\u4e00-\u9fa5，。！？、；,.]", "", text)
     return ",".join(filtered.split())
 
 

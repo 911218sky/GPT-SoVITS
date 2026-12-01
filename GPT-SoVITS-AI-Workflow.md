@@ -217,7 +217,7 @@ After TTS demo: **stop API** to free VRAM (`pkill -f api_v2.py`).
 
 Register a new role (example fields): GPT `*-e15.ckpt`, SoVITS `*_e*_s*.pth`, `assets/Data/<role>/ref.wav`, `prompt_text` matching ref, `speed_factor`.
 
-Roles already include: Lele, Lele_Pro, 阿甘, Sesame, Hitomi, 真人男, **cintia**.
+Roles currently include: 真人男 only (other roles removed 2026-12-01 on sbplab-2080ti-x2).
 
 ---
 

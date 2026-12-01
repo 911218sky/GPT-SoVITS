@@ -45,11 +45,11 @@ sudo apt install -y ffmpeg
 在專案根目錄執行：
 
 ```bash
-cd /home/sky/code/GPT-SoVITS
+cd /data/sky/agents/GPT-SoVITS
 uv venv --allow-existing --python 3.10 .venv
 uv pip install --python .venv/bin/python -r requirements.txt
-uv pip install --no-deps --python .venv/bin/python torchaudio==2.11.0
-.venv/bin/python -m nltk.downloader -d "$HOME/nltk_data" averaged_perceptron_tagger_eng
+uv pip install --python .venv/bin/python torchaudio==2.8.0+cu128 --index-url https://download.pytorch.org/whl/cu128
+.venv/bin/python -m nltk.downloader -d "/data/sky/agents/GPT-SoVITS/.nltk_data" averaged_perceptron_tagger_eng
 ./local_tts/setup_uv.sh
 ```
 
@@ -57,19 +57,19 @@ uv pip install --no-deps --python .venv/bin/python torchaudio==2.11.0
 
 WebUI 目前固定使用 `fastapi==0.115.6` 與 `starlette==0.41.3`，搭配已安裝的 Gradio 4.x。若更新依賴後出現 `TypeError: unhashable type: 'dict'` 或 `TypeError: argument of type 'bool' is not iterable`，先重新同步根目錄 `.venv`，並用 `./local_tts/start_web.sh` 啟動，不要直接使用 `local_tts/.venv/bin/python webui.py`。
 
-目前 GPU 環境使用 `torch==2.12.1+cu132` 與 `torchvision==0.27.1+cu132`。核心讀音檔與重採樣由 `audio_compat.py` 使用 `soundfile` 與 `scipy` 完成。達摩 Paraformer ASR 使用 `funasr==1.2.6`，因為新版 FunASR 已移除該模型需要的 `WavFrontend`。
+sbplab-2080ti-x2 本機 GPU 環境使用 `torch==2.8.0+cu128`、`torchvision==0.23.0+cu128` 與 `torchaudio==2.8.0+cu128`（CUDA 12.8）。核心讀音檔與重採樣由 `audio_compat.py` 使用 `soundfile` 與 `scipy` 完成。本機 `funasr` 為 1.4.28；新版 FunASR 已移除達摩 Paraformer 經典模型需要的 `WavFrontend`，該經典路徑在本機屬 legacy，預設 ASR 請用 WhisperX（見 AI Workflow）。
 
-Paraformer ASR 額外需要 `torchaudio==2.11.0` 的純 PyTorch Kaldi fbank。它必須以不解析依賴的方式安裝，避免把現有 Torch 降成 CUDA 13.0：
+本機 `torchaudio` 與 `torch` 同為 2.8.0+cu128 配對安裝，不需要另裝 `torchaudio==2.11.0` 或使用 `--no-deps`。重裝時請用 cu128 index 同步安裝 `torch`／`torchvision`／`torchaudio`，避免混用 CUDA 版本：
 
 ```bash
-uv pip install --no-deps --python .venv/bin/python torchaudio==2.11.0
+uv pip install --python .venv/bin/python torch==2.8.0+cu128 torchvision==0.23.0+cu128 torchaudio==2.8.0+cu128 --index-url https://download.pytorch.org/whl/cu128
 ```
 
 `tools/asr/funasr_asr.py` 載入時會暫時處理 CUDA 次版本檢查，並由 `tools/asr/torchaudio_compat.py` 覆寫音檔讀取與重採樣，避免 TorchCodec 與原生讀檔後端造成問題。執行 `-s large -l zh` 或 `-s large -l yue` 時會使用 Paraformer Large；首次執行會下載約數百 MB 到模型目錄，這些模型快取是必要資產，不屬於 venv。
 
 WebUI 的 ASR 選項會傳遞明確後端：`達摩 ASR (中文經典)` 使用 `paraformer`，`SenseVoice` 使用 `sensevoice`，`Fun-ASR-Nano` 使用 `fun-asr-nano`。中文訓練建議選擇達摩 ASR，避免在目前 `transformers<4.52` 環境載入需要較新 Qwen3 架構的 Fun-ASR-Nano。
 
-`requirements.txt` 固定使用 `onnxruntime==1.23.2` 的 CPU 版本。`onnxruntime-gpu==1.23.2` 需要 CUDA 12 的 `libcublas.so.12` 等動態庫，與本環境的 CUDA 13.2 不相容；GPT-SoVITS 的 Torch 推理仍使用 GPU，G2PW 與 UVR5 的 ONNX 推理改用 CPU。
+`requirements.txt` 固定使用 `onnxruntime==1.23.2` 的 CPU 版本。本機 CUDA 為 12.8（由 PyTorch cu128 提供），GPT-SoVITS 的 Torch 推理使用 GPU，G2PW 與 UVR5 的 ONNX 推理使用 CPU 版 onnxruntime；不要自行換成 `onnxruntime-gpu`，以免與現有環境衝突。
 
 ## 模型資產配置
 
@@ -81,22 +81,16 @@ local_tts/assets/SoVITS_weights_v2Pro/<角色>_e8_s*.pth
 local_tts/assets/Data/<角色>/*.wav
 ```
 
-目前啟用的角色是：`Lele`、`Lele_Pro`、`Sesame`、`真人男`、`阿甘`、`Hitomi`。
+目前啟用的角色只有：`真人男`（其餘角色已於 2026-12-01 清除）。
 
 新增角色時，必須同步修改 `local_tts/common.py` 的角色設定，並確認 GPT 權重、SoVITS 權重、參考音訊與 prompt 文字都存在。
 
-`Hitomi` 使用以下本機私有資產，必須自行複製到 `local_tts/assets/`，不可提交：
-
-```text
-local_tts/assets/GPT_weights_v2Pro/Hitomi-e15.ckpt
-local_tts/assets/SoVITS_weights_v2Pro/Hitomi_e8_s224.pth
-local_tts/assets/Data/Hitomi/今天晚上有那个哎公司厨艺争霸战，感觉会很有趣。在阿基的台。.wav
-```
+新增角色的本機私有資產必須自行複製到 `local_tts/assets/`，不可提交。
 
 Windows D 槽在 WSL 中通常使用 `/mnt/d/`，例如：
 
 ```bash
-cp -a /mnt/d/你的模型資料夾/. /home/sky/code/GPT-SoVITS/local_tts/assets/
+cp -a /mnt/d/你的模型資料夾/. /data/sky/agents/GPT-SoVITS/local_tts/assets/
 ```
 
 訓練用的基礎模型放在 `GPT_SoVITS/pretrained_models/`，不要把它們複製到 `local_tts/assets/`。
@@ -106,7 +100,7 @@ cp -a /mnt/d/你的模型資料夾/. /home/sky/code/GPT-SoVITS/local_tts/assets/
 訓練模型只需要啟動 WebUI，不需要先啟動 `start_api.sh`：
 
 ```bash
-cd /home/sky/code/GPT-SoVITS
+cd /data/sky/agents/GPT-SoVITS
 ./local_tts/start_web.sh
 ```
 
@@ -154,12 +148,6 @@ WebUI 推理頁會從所選 SoVITS 權重推斷 `v2Pro`/`v2ProPlus` 等模型版
 
 ```bash
 ./local_tts/start_api.sh --role 真人男
-```
-
-Hitomi 的預設參考音訊與文字已固定在 `local_tts/common.py`，啟動時可改用：
-
-```bash
-./local_tts/start_api.sh --role Hitomi
 ```
 
 預設 API 位址是 `http://127.0.0.1:9880`。如果模型已由 API 載入，批次處理可以避免重新切換模型：
@@ -231,7 +219,7 @@ curl -X POST http://127.0.0.1:9880/tts \
   -d '{
     "text": "你好，這是一段 GPT-SoVITS API 測試。",
     "text_lang": "zh",
-    "ref_audio_path": "/home/sky/code/GPT-SoVITS/local_tts/assets/Data/真人男/还是你来吧，我突然间觉得好像也没有那么迫切的想要脱单了。.wav",
+    "ref_audio_path": "/data/sky/agents/GPT-SoVITS/local_tts/assets/Data/真人男/还是你来吧，我突然间觉得好像也没有那么迫切的想要脱单了。.wav",
     "prompt_text": "还是你来吧，我突然间觉得好像也没有那么迫切的想要脱单了。",
     "prompt_lang": "zh",
     "text_split_method": "auto",
@@ -252,7 +240,7 @@ curl -X POST http://127.0.0.1:9880/tts \
 - `torch.cat(): expected a non-empty list of Tensors`：通常是英文或空白文字被標成 `ZH`；重新執行格式化，並檢查 `.list` 的語言欄位與文字是否正確。
 - `找不到 6-name2semantic-0.tsv`：先檢查前一個 1A/1B 步驟是否非零退出，再確認 `預訓練 SoVITS-G 模型` 路徑存在；不要只重跑最後一個步驟。
 - `Failed to load libcublasLt.so.12`、`libcudart.so.12`：不要另外安裝 CUDA 12 或舊版 Torch；重新執行 `uv pip install --python .venv/bin/python -r requirements.txt`，確認使用 CPU 版 `onnxruntime==1.23.2`。
-- `Resource averaged_perceptron_tagger_eng not found`：執行 `.venv/bin/python -m nltk.downloader -d "$HOME/nltk_data" averaged_perceptron_tagger_eng`；中文參考文字與目標文字請在介面選 `中文` 或 `auto`，不要誤選 `English`。
+- `Resource averaged_perceptron_tagger_eng not found`：執行 `.venv/bin/python -m nltk.downloader -d "/data/sky/agents/GPT-SoVITS/.nltk_data" averaged_perceptron_tagger_eng`；中文參考文字與目標文字請在介面選 `中文` 或 `auto`，不要誤選 `English`。
 - `Input type Half and bias type float`：代表以 CPU/非半精度模式讀取了 GPU 產生的半精度 HuBERT 特徵；目前語意抽取會自動轉成 `float32`。
 
 ## AI 修改規範
